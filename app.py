@@ -318,6 +318,9 @@ with st.sidebar:
             "From account (optional)", key="outlook_account", placeholder="name@xproguard.com",
             help="Only needed if Outlook has more than one account. Empty = Outlook's default account.",
         )
+        _acc = st.session_state.outlook_account.strip()
+        if _acc and not is_valid_email(_acc):
+            st.error(f"'{_acc}' is not a valid email. Write it like name@xproai.com, or leave it empty.")
         st.caption("Mode now: **" + ("DRAFTS only, nothing is sent" if st.session_state.outlook_draft_only else "SEND for real") + "**")
     st.markdown("---")
     st.markdown("### 🔐 SMTP Credentials" if not use_outlook_ui else "### 🔐 SMTP Credentials (not used for Outlook)")
@@ -892,6 +895,9 @@ def _validate_before_send() -> str:
     if st.session_state.recipients_df is None or len(st.session_state.recipients_df) == 0:
         return "Please upload a recipients file first."
     if st.session_state.send_via.startswith("Outlook"):
+        _acc = st.session_state.outlook_account.strip()
+        if _acc and not is_valid_email(_acc):
+            return f"From account '{_acc}' is not a valid email (e.g. name@xproai.com). Fix it or leave it empty."
         if os.name != "nt" and sys.platform != "darwin":
             return "Outlook desktop sending works only on Windows or Mac. Choose 'Gmail / SMTP' on this computer."
     else:
