@@ -12,7 +12,24 @@ A small Streamlit app that sends the same email to every address in an Excel/CSV
 - Light / dark mode.
 - Gmail / Google Workspace by default; any SMTP server under "SMTP server (advanced)" (465 = SSL, 587 = STARTTLS).
 
-## Run
+## Easy start (double-click)
+**Windows**
+1. Install Python 3.10+ from https://www.python.org/downloads/ (tick **"Add python.exe to PATH"**).
+2. Download this repo (green **Code** button → **Download ZIP**) and unzip it.
+3. Double-click **`1-Setup (Windows).bat`** once. It installs everything.
+4. Every day: double-click **`2-Start (Windows).bat`**. The dashboard opens in the browser. Keep the black window open while mails are sending.
+
+**Mac**: same steps with `1-Setup (Mac).command` and `2-Start (Mac).command` (first time: right-click → Open).
+
+## Daily use
+1. Sidebar: sender email + App Password.
+2. Upload the Excel/CSV of recipients.
+3. Write the subject and body (draft). Add an image or attachments if needed.
+4. Send yourself a test first (a 1-row file with your own email).
+5. Press **Start / Resume**. Pause or Stop any time; Start continues from the next unsent row.
+6. Download the status report at the end.
+
+## Run (manual)
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
