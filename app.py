@@ -92,6 +92,9 @@ def _init_state():
         "sender_email": "",
         "app_password": "",
         "delay_seconds": 2,
+        "send_via": "Outlook desktop (Windows)" if os.name == "nt" else "Gmail / SMTP",
+        "outlook_draft_only": False,      # save to Outlook Drafts instead of sending
+        "outlook_account": "",            # optional From account (Outlook with several accounts)
         "smtp_host": "smtp.gmail.com",
         "smtp_port": 465,
         "attachments": [],
@@ -291,7 +294,25 @@ with st.sidebar:
         st.rerun()
 
     st.markdown("---")
-    st.markdown("### 🔐 SMTP Credentials")
+    st.markdown("### 📤 Send via")
+    VIA = ["Outlook desktop (Windows)", "Gmail / SMTP"]
+    st.session_state.send_via = st.radio(
+        "Send via", VIA, index=VIA.index(st.session_state.send_via), label_visibility="collapsed",
+        help="Outlook desktop: uses the Outlook app already signed in on this Windows PC (no password needed).",
+    )
+    use_outlook_ui = st.session_state.send_via.startswith("Outlook")
+    if use_outlook_ui:
+        st.caption("Uses the Outlook app on this PC. Keep Outlook open and signed in. Mails appear in its Sent / Drafts folder.")
+        st.session_state.outlook_draft_only = st.checkbox(
+            "Save to Drafts only (don't send)", value=st.session_state.outlook_draft_only,
+            help="Creates one draft per recipient in Outlook > Drafts. Check them, then send from Outlook.",
+        )
+        st.session_state.outlook_account = st.text_input(
+            "From account (optional)", value=st.session_state.outlook_account, placeholder="name@xproguard.com",
+            help="Only needed if Outlook has more than one account. Empty = Outlook's default account.",
+        )
+    st.markdown("---")
+    st.markdown("### 🔐 SMTP Credentials" if not use_outlook_ui else "### 🔐 SMTP Credentials (not used for Outlook)")
     st.session_state.sender_email = st.text_input(
         "Sender email",
         value=st.session_state.sender_email,
@@ -545,7 +566,7 @@ with right:
     invalid = 0
     pending = total
     if st.session_state.status_df is not None:
-        sent = int((st.session_state.status_df["Status"] == "Sent").sum())
+        sent = int(st.session_state.status_df["Status"].isin(["Sent", "Drafted"]).sum())
         failed = int((st.session_state.status_df["Status"] == "Failed").sum())
         invalid = int((st.session_state.status_df["Status"] == "Invalid").sum())
         pending = total - sent - failed - invalid
@@ -555,7 +576,7 @@ with right:
     st.markdown('<div class="ep-card"><h3>📊 Progress</h3>', unsafe_allow_html=True)
     c1, c2, c3, c4, c5 = st.columns(5)
     c1.markdown(f'<div class="ep-stat"><div class="label">Total</div><div class="value">{total}</div></div>', unsafe_allow_html=True)
-    c2.markdown(f'<div class="ep-stat"><div class="label">Sent</div><div class="value">{sent}</div></div>', unsafe_allow_html=True)
+    c2.markdown(f'<div class="ep-stat"><div class="label">Sent / Drafted</div><div class="value">{sent}</div></div>', unsafe_allow_html=True)
     c3.markdown(f'<div class="ep-stat"><div class="label">Failed</div><div class="value">{failed}</div></div>', unsafe_allow_html=True)
     c4.markdown(f'<div class="ep-stat"><div class="label">Invalid</div><div class="value">{invalid}</div></div>', unsafe_allow_html=True)
     c5.markdown(f'<div class="ep-stat"><div class="label">Pending</div><div class="value">{pending}</div></div>', unsafe_allow_html=True)
@@ -717,13 +738,102 @@ def _build_message(sender, to_email, subject, body, attachments,
     return msg
 
 
+def _body_html(body, cid_ref=None, image_link="", image_position="Top", image_width=0) -> str:
+    """HTML body (same look for SMTP and Outlook); optional inline image referenced as cid:<cid_ref>."""
+    body_html = _text_to_html(body)
+    if cid_ref:
+        size_style = f"width:{int(image_width)}px;max-width:100%;" if image_width and int(image_width) > 0 else "max-width:100%;"
+        img_tag = f'<img src="cid:{cid_ref}" alt="" style="{size_style}height:auto;display:block;border:0;outline:none;">'
+        link = (image_link or "").strip()
+        img_block = f'<a href="{html_lib.escape(link)}" target="_blank" style="text-decoration:none;">{img_tag}</a>' if link else img_tag
+        if image_position == "Bottom":
+            body_html = f'{body_html}<div style="margin-top:18px;">{img_block}</div>'
+        else:
+            body_html = f'<div style="margin-bottom:18px;">{img_block}</div>{body_html}'
+    return ('<!DOCTYPE html><html><body style="font-family:Arial,Helvetica,sans-serif;font-size:14px;'
+            f'color:#1a2233;line-height:1.55;margin:0;padding:0;">{body_html}</body></html>')
+
+
+class OutlookSession:
+    """Send (or save as draft) through the classic Outlook desktop app on Windows, via COM.
+    No password: Outlook uses the account already signed in on this PC."""
+    PR_ATTACH_CONTENT_ID = "http://schemas.microsoft.com/mapi/proptag/0x3712001F"
+
+    def __init__(self, account="", draft_only=False):
+        self.account_name = (account or "").strip().lower()
+        self.draft_only = draft_only
+
+    def __enter__(self):
+        import tempfile
+        try:
+            import pythoncom
+            import win32com.client
+        except ImportError:
+            raise RuntimeError("Outlook support is not installed. Run '1-Setup (Windows).bat' again.")
+        pythoncom.CoInitialize()
+        try:
+            self.app = win32com.client.Dispatch("Outlook.Application")
+        except Exception as e:
+            raise RuntimeError(f"Could not open Outlook ({e}). Open the classic Outlook app, sign in, and try again.")
+        self.account = None
+        if self.account_name:
+            for acc in self.app.Session.Accounts:
+                if str(acc.SmtpAddress).lower() == self.account_name:
+                    self.account = acc
+                    break
+            if self.account is None:
+                names = ", ".join(str(a.SmtpAddress) for a in self.app.Session.Accounts)
+                raise RuntimeError(f"Account '{self.account_name}' not found in Outlook. Accounts: {names}")
+        self.tmp = tempfile.TemporaryDirectory()
+        return self
+
+    def __exit__(self, *exc):
+        try:
+            self.tmp.cleanup()
+        finally:
+            import pythoncom
+            pythoncom.CoUninitialize()
+        return False
+
+    def _file(self, name, data):
+        path = os.path.join(self.tmp.name, f"{time.time_ns()}_{os.path.basename(name)}")
+        with open(path, "wb") as f:
+            f.write(data)
+        return path
+
+    def send(self, to_email, subject, body, attachments, body_image=None,
+             image_link="", image_position="Top", image_width=0):
+        mail = self.app.CreateItem(0)  # 0 = olMailItem
+        if self.account is not None:
+            mail._oleobj_.Invoke(*(64209, 0, 8, 0, self.account))  # SendUsingAccount (works for drafts too)
+        mail.To = to_email
+        mail.Subject = subject if subject else "(no subject)"
+        if body_image and body_image.get("data"):
+            cid = f"img{time.time_ns()}"
+            att = mail.Attachments.Add(self._file(body_image.get("name", "image.png"), body_image["data"]), 1, 0)
+            att.PropertyAccessor.SetProperty(self.PR_ATTACH_CONTENT_ID, cid)
+            mail.HTMLBody = _body_html(body, cid, image_link, image_position, image_width)
+        else:
+            mail.HTMLBody = _body_html(body)
+        for a in attachments or []:
+            mail.Attachments.Add(self._file(a["name"], a["data"]))
+        if self.draft_only:
+            mail.Save()
+        else:
+            mail.Send()
+
+
 def _validate_before_send() -> str:
     if st.session_state.recipients_df is None or len(st.session_state.recipients_df) == 0:
         return "Please upload a recipients file first."
-    if not st.session_state.sender_email or "@" not in st.session_state.sender_email:
-        return "Enter a valid sender email address in the sidebar."
-    if not st.session_state.app_password:
-        return "Enter your App Password in the sidebar."
+    if st.session_state.send_via.startswith("Outlook"):
+        if os.name != "nt":
+            return "Outlook desktop sending works only on Windows. Choose 'Gmail / SMTP' on this computer."
+    else:
+        if not st.session_state.sender_email or "@" not in st.session_state.sender_email:
+            return "Enter a valid sender email address in the sidebar."
+        if not st.session_state.app_password:
+            return "Enter your App Password in the sidebar."
     if not st.session_state.subject and not st.session_state.body:
         return "Subject and body are both empty — write your message first."
     return ""
@@ -769,20 +879,25 @@ if start_clicked:
             smtp_host = st.session_state.smtp_host.strip() or "smtp.gmail.com"
             smtp_port = int(st.session_state.smtp_port)
 
+            use_outlook = st.session_state.send_via.startswith("Outlook")
+            draft_only = use_outlook and st.session_state.outlook_draft_only
+            done_status = "Drafted" if draft_only else "Sent"
             try:
-                # One SMTP session for the whole batch — faster & gentler
-                if smtp_port == 465:
-                    smtp_conn = smtplib.SMTP_SSL(smtp_host, smtp_port, timeout=30)
+                if use_outlook:
+                    conn = OutlookSession(st.session_state.outlook_account, draft_only)
+                elif smtp_port == 465:  # one SMTP session for the whole batch
+                    conn = smtplib.SMTP_SSL(smtp_host, smtp_port, timeout=30)
                 else:
-                    smtp_conn = smtplib.SMTP(smtp_host, smtp_port, timeout=30)
-                    smtp_conn.starttls()
-                with smtp_conn as smtp:
-                    try:
-                        smtp.login(sender, password)
-                    except smtplib.SMTPAuthenticationError as e:
-                        st.session_state.is_running = False
-                        st.error(f"❌ SMTP login failed: {e}. Check sender email and App Password.")
-                        st.stop()
+                    conn = smtplib.SMTP(smtp_host, smtp_port, timeout=30)
+                    conn.starttls()
+                with conn as smtp:
+                    if not use_outlook:
+                        try:
+                            smtp.login(sender, password)
+                        except smtplib.SMTPAuthenticationError as e:
+                            st.session_state.is_running = False
+                            st.error(f"❌ SMTP login failed: {e}. Check sender email and App Password.")
+                            st.stop()
 
                     # Resume from current_index
                     start_idx = st.session_state.current_index
@@ -798,7 +913,7 @@ if start_clicked:
                             break
 
                         # Skip rows already finalized (sent / failed / invalid)
-                        if sdf.at[i, "Status"] in ("Sent", "Failed", "Invalid"):
+                        if sdf.at[i, "Status"] in ("Sent", "Drafted", "Failed", "Invalid"):
                             st.session_state.current_index = i + 1
                             continue
 
@@ -819,15 +934,19 @@ if start_clicked:
                         body = _personalize(body_tpl, row)
 
                         try:
-                            msg = _build_message(
-                                sender, to_email, subject, body, attachments,
-                                body_image=body_image,
-                                image_link=image_link,
-                                image_position=image_position,
-                                image_width=image_width,
-                            )
-                            smtp.send_message(msg)
-                            sdf.at[i, "Status"] = "Sent"
+                            if use_outlook:
+                                smtp.send(to_email, subject, body, attachments, body_image,
+                                          image_link, image_position, image_width)
+                            else:
+                                msg = _build_message(
+                                    sender, to_email, subject, body, attachments,
+                                    body_image=body_image,
+                                    image_link=image_link,
+                                    image_position=image_position,
+                                    image_width=image_width,
+                                )
+                                smtp.send_message(msg)
+                            sdf.at[i, "Status"] = done_status
                             sdf.at[i, "Detail"] = time.strftime("%Y-%m-%d %H:%M:%S")
                         except Exception as e:
                             sdf.at[i, "Status"] = "Failed"

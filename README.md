@@ -10,7 +10,7 @@ A small Streamlit app that sends the same email to every address in an Excel/CSV
 - Start / Pause / Resume / Stop; resumes from the next unsent row.
 - Live status table and a downloadable CSV report.
 - Light / dark mode.
-- Gmail / Google Workspace by default; any SMTP server under "SMTP server (advanced)" (465 = SSL, 587 = STARTTLS).
+- Send through the **Outlook desktop app** (Windows, no password; send or save as drafts), or Gmail / Google Workspace / any SMTP server under "SMTP server (advanced)" (465 = SSL, 587 = STARTTLS).
 
 ## Easy start (double-click)
 **Windows**
@@ -22,7 +22,7 @@ A small Streamlit app that sends the same email to every address in an Excel/CSV
 **Mac**: same steps with `1-Setup (Mac).command` and `2-Start (Mac).command` (first time: right-click → Open).
 
 ## Daily use
-1. Sidebar: sender email + App Password.
+1. Sidebar: choose **Outlook desktop** (or enter Gmail + App Password).
 2. Upload the Excel/CSV of recipients.
 3. Write the subject and body (draft). Add an image or attachments if needed.
 4. Send yourself a test first (a 1-row file with your own email).
@@ -37,7 +37,16 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
-## Sending account
+## Sending with Outlook (Windows, recommended for the team)
+1. Use the **classic Outlook desktop app**, signed in to your work account, and keep it open. ("New Outlook" and Outlook on the web do not work with this mode.)
+2. In the sidebar choose **Send via → Outlook desktop (Windows)**. No password is needed.
+3. Tick **Save to Drafts only** to create one draft per recipient in Outlook › Drafts, check them, and send from Outlook. Untick it to send directly.
+4. If Outlook has more than one account, type the one to send from in **From account**.
+5. The first time, Outlook may ask "A program is trying to send e-mail…": click **Allow**.
+
+Sent mails show in Outlook's **Sent Items**. Microsoft 365 allows about 10,000 recipients a day and 30 mails a minute, so keep the delay at 2–5 seconds.
+
+## Sending account (Gmail / SMTP)
 1. Use a Gmail / Google Workspace account with 2-step verification on.
 2. Create an App Password: Google Account → Security → App Passwords.
 3. Type the sender email and App Password in the sidebar. They stay in the browser session only and are never saved to disk.
