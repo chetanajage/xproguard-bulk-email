@@ -309,14 +309,16 @@ with st.sidebar:
         st.caption("Uses the Outlook app on this computer. Keep Outlook open and signed in. Mails appear in its Sent / Drafts folder."
                    + (" Mac: use Legacy Outlook (Outlook menu > untick 'New Outlook'); the body image is sent as an attachment."
                       if sys.platform == "darwin" else ""))
-        st.session_state.outlook_draft_only = st.checkbox(
-            "Save to Drafts only (don't send)", value=st.session_state.outlook_draft_only,
+        # key= binds the widget straight to session_state (value= + reassign made untick lag one rerun)
+        st.checkbox(
+            "Save to Drafts only (don't send)", key="outlook_draft_only",
             help="Creates one draft per recipient in Outlook > Drafts. Check them, then send from Outlook.",
         )
-        st.session_state.outlook_account = st.text_input(
-            "From account (optional)", value=st.session_state.outlook_account, placeholder="name@xproguard.com",
+        st.text_input(
+            "From account (optional)", key="outlook_account", placeholder="name@xproguard.com",
             help="Only needed if Outlook has more than one account. Empty = Outlook's default account.",
         )
+        st.caption("Mode now: **" + ("DRAFTS only, nothing is sent" if st.session_state.outlook_draft_only else "SEND for real") + "**")
     st.markdown("---")
     st.markdown("### 🔐 SMTP Credentials" if not use_outlook_ui else "### 🔐 SMTP Credentials (not used for Outlook)")
     st.session_state.sender_email = st.text_input(
@@ -436,10 +438,13 @@ with left:
                 invalid_count = int((~valid_mask).sum())
 
                 # Build / preserve status_df — pre-flag invalid emails right away
+                file_sig = (uploaded.name, getattr(uploaded, "size", None), len(df))
                 if (
                     st.session_state.status_df is None
                     or len(st.session_state.status_df) != len(df)
+                    or st.session_state.get("file_sig") != file_sig   # a different file -> fresh status
                 ):
+                    st.session_state.file_sig = file_sig
                     statuses = ["Pending" if v else "Invalid" for v in valid_mask]
                     details = ["" if v else "Email not valid" for v in valid_mask]
                     st.session_state.status_df = pd.DataFrame({
@@ -912,9 +917,12 @@ if start_clicked:
         st.error(f"⚠️ {err}")
     else:
         # If everything was already done, reset to start fresh
+        # In SEND mode, rows only saved as drafts earlier are sent for real.
+        _todo = ["Pending"] + ([] if (st.session_state.send_via.startswith("Outlook")
+                                      and st.session_state.outlook_draft_only) else ["Drafted"])
         if (
             st.session_state.status_df is not None
-            and (st.session_state.status_df["Status"] == "Pending").sum() == 0
+            and st.session_state.status_df["Status"].isin(_todo).sum() == 0
         ):
             st.info("No pending valid emails to send. Click 🔄 Reset All in the sidebar to start over.")
         else:
@@ -959,7 +967,7 @@ if start_clicked:
                             st.stop()
 
                     # Resume from current_index
-                    start_idx = st.session_state.current_index
+                    start_idx = 0  # finished rows are skipped below, so always scan from the top
                     for i in range(start_idx, len(df)):
                         # Check flags
                         if st.session_state.stop_flag:
@@ -972,7 +980,8 @@ if start_clicked:
                             break
 
                         # Skip rows already finalized (sent / failed / invalid)
-                        if sdf.at[i, "Status"] in ("Sent", "Drafted", "Failed", "Invalid"):
+                        if sdf.at[i, "Status"] in (("Sent", "Drafted", "Failed", "Invalid") if draft_only
+                                                   else ("Sent", "Failed", "Invalid")):
                             st.session_state.current_index = i + 1
                             continue
 
