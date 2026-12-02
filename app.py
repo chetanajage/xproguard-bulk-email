@@ -882,6 +882,8 @@ class OutlookMacSession:
         r = self._run(["osascript", self.SCRIPT, html_path, to_email, subject or "(no subject)",
                        "0" if self.draft_only else "1", self.account, *files],
                       capture_output=True, text=True, timeout=120)
+        print(f"[outlook-mac] to={to_email} draft_only={self.draft_only} rc={r.returncode} out={r.stdout.strip()!r} err={r.stderr.strip()[:200]!r}",
+              file=sys.stderr, flush=True)
         if r.returncode != 0:
             raise RuntimeError((r.stderr or r.stdout).strip()[:300])
 
@@ -946,7 +948,9 @@ if start_clicked:
             smtp_port = int(st.session_state.smtp_port)
 
             use_outlook = st.session_state.send_via.startswith("Outlook")
-            draft_only = use_outlook and st.session_state.outlook_draft_only
+            draft_only = use_outlook and bool(st.session_state.outlook_draft_only)
+            print(f"[start] send_via={st.session_state.send_via!r} draft_only_state={st.session_state.outlook_draft_only!r} -> draft_only={draft_only}",
+                  file=sys.stderr, flush=True)
             done_status = "Drafted" if draft_only else "Sent"
             try:
                 if use_outlook:
