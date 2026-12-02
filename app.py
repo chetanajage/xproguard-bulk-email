@@ -28,6 +28,7 @@ import io
 import os
 import re
 import html as html_lib
+import sys
 from email.utils import make_msgid
 
 # ---------------------------------------------------------------------------
@@ -92,7 +93,7 @@ def _init_state():
         "sender_email": "",
         "app_password": "",
         "delay_seconds": 2,
-        "send_via": "Outlook desktop (Windows)" if os.name == "nt" else "Gmail / SMTP",
+        "send_via": "Outlook desktop",
         "outlook_draft_only": False,      # save to Outlook Drafts instead of sending
         "outlook_account": "",            # optional From account (Outlook with several accounts)
         "smtp_host": "smtp.gmail.com",
@@ -295,14 +296,19 @@ with st.sidebar:
 
     st.markdown("---")
     st.markdown("### 📤 Send via")
-    VIA = ["Outlook desktop (Windows)", "Gmail / SMTP"]
+    VIA = ["Outlook desktop", "Gmail / SMTP"]
+    if st.session_state.send_via not in VIA:
+        st.session_state.send_via = VIA[0]
     st.session_state.send_via = st.radio(
         "Send via", VIA, index=VIA.index(st.session_state.send_via), label_visibility="collapsed",
-        help="Outlook desktop: uses the Outlook app already signed in on this Windows PC (no password needed).",
+        help="Outlook desktop: uses the Outlook app already signed in on this computer (no password needed). "
+             "Windows: classic Outlook. Mac: Legacy Outlook (Outlook menu > untick 'New Outlook').",
     )
     use_outlook_ui = st.session_state.send_via.startswith("Outlook")
     if use_outlook_ui:
-        st.caption("Uses the Outlook app on this PC. Keep Outlook open and signed in. Mails appear in its Sent / Drafts folder.")
+        st.caption("Uses the Outlook app on this computer. Keep Outlook open and signed in. Mails appear in its Sent / Drafts folder."
+                   + (" Mac: use Legacy Outlook (Outlook menu > untick 'New Outlook'); the body image is sent as an attachment."
+                      if sys.platform == "darwin" else ""))
         st.session_state.outlook_draft_only = st.checkbox(
             "Save to Drafts only (don't send)", value=st.session_state.outlook_draft_only,
             help="Creates one draft per recipient in Outlook > Drafts. Check them, then send from Outlook.",
@@ -823,12 +829,64 @@ class OutlookSession:
             mail.Send()
 
 
+class OutlookMacSession:
+    """Mac: drive Legacy Outlook through AppleScript (assets/outlook_mac.applescript).
+    New Outlook for Mac has no scripting, so the user must switch to Legacy Outlook."""
+    SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "outlook_mac.applescript")
+
+    def __init__(self, account="", draft_only=False):
+        self.account = (account or "").strip()
+        self.draft_only = draft_only
+
+    def __enter__(self):
+        import subprocess, tempfile
+        self._run = subprocess.run
+        chk = subprocess.run(["osascript", "-e", 'tell application "Microsoft Outlook" to get email address of every exchange account & email address of every imap account'],
+                             capture_output=True, text=True, timeout=60)
+        if chk.returncode != 0 or not chk.stdout.strip():
+            raise RuntimeError("Outlook did not answer. Open Outlook, switch to Legacy Outlook "
+                               "(Outlook menu > untick 'New Outlook'), sign in, and try again.")
+        self.tmp = tempfile.TemporaryDirectory()
+        return self
+
+    def __exit__(self, *exc):
+        self.tmp.cleanup()
+        return False
+
+    def _file(self, name, data):
+        path = os.path.join(self.tmp.name, f"{time.time_ns()}_{os.path.basename(name)}")
+        with open(path, "wb") as f:
+            f.write(data)
+        return path
+
+    def send(self, to_email, subject, body, attachments, body_image=None,
+             image_link="", image_position="Top", image_width=0):
+        files = []
+        html = _body_html(body)
+        if body_image and body_image.get("data"):
+            # Legacy Outlook for Mac cannot embed a cid image by script: send it as an attachment,
+            # and keep the click-through link as text in the body.
+            files.append(self._file(body_image.get("name", "image.png"), body_image["data"]))
+            link = (image_link or "").strip()
+            if link:
+                extra = f'<p><a href="{html_lib.escape(link)}">{html_lib.escape(link)}</a></p>'
+                html = html.replace("</body>", extra + "</body>") if image_position == "Bottom" else html.replace(
+                    'padding:0;">', 'padding:0;">' + extra, 1)
+        files += [self._file(a["name"], a["data"]) for a in attachments or []]
+        html_path = self._file("body.html", html.encode("utf-8"))
+        r = self._run(["osascript", self.SCRIPT, html_path, to_email, subject or "(no subject)",
+                       "0" if self.draft_only else "1", self.account, *files],
+                      capture_output=True, text=True, timeout=120)
+        if r.returncode != 0:
+            raise RuntimeError((r.stderr or r.stdout).strip()[:300])
+
+
 def _validate_before_send() -> str:
     if st.session_state.recipients_df is None or len(st.session_state.recipients_df) == 0:
         return "Please upload a recipients file first."
     if st.session_state.send_via.startswith("Outlook"):
-        if os.name != "nt":
-            return "Outlook desktop sending works only on Windows. Choose 'Gmail / SMTP' on this computer."
+        if os.name != "nt" and sys.platform != "darwin":
+            return "Outlook desktop sending works only on Windows or Mac. Choose 'Gmail / SMTP' on this computer."
     else:
         if not st.session_state.sender_email or "@" not in st.session_state.sender_email:
             return "Enter a valid sender email address in the sidebar."
@@ -884,7 +942,8 @@ if start_clicked:
             done_status = "Drafted" if draft_only else "Sent"
             try:
                 if use_outlook:
-                    conn = OutlookSession(st.session_state.outlook_account, draft_only)
+                    conn = (OutlookMacSession if sys.platform == "darwin" else OutlookSession)(
+                        st.session_state.outlook_account, draft_only)
                 elif smtp_port == 465:  # one SMTP session for the whole batch
                     conn = smtplib.SMTP_SSL(smtp_host, smtp_port, timeout=30)
                 else:

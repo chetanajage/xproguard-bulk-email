@@ -37,6 +37,12 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
+## Sending with Outlook on Mac
+1. Outlook for Mac must be in **Legacy Outlook**: menu bar **Outlook → untick "New Outlook"** (or Help → Revert to Legacy Outlook), then sign in. New Outlook for Mac cannot be scripted.
+2. In the sidebar choose **Send via → Outlook desktop**. Tick **Save to Drafts only** for a first test.
+3. The first time, macOS asks to let the app control "Microsoft Outlook": click **OK**.
+4. On Mac the body image is sent as an attachment (with the link as text); attachments work as usual.
+
 ## Sending with Outlook (Windows, recommended for the team)
 1. Use the **classic Outlook desktop app**, signed in to your work account, and keep it open. ("New Outlook" and Outlook on the web do not work with this mode.)
 2. In the sidebar choose **Send via → Outlook desktop (Windows)**. No password is needed.
